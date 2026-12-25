@@ -1,0 +1,2 @@
+main:
+    mov 0x0090, 0xFE

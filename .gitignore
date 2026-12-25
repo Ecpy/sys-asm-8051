@@ -1,0 +1,5 @@
+*.hex
+env/
+setting/
+backup/
+env1164/
