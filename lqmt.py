@@ -1,35 +1,25 @@
 #encoding:gbk
+"""
+#Designer: "guangsong.M.liya"
+#Email: yllmf165@qq.com
+#Copyright (c) 2027 guangsong.M.liya All rights reserved.
+#MIT
+"""
 import pandas as pd
 import talib
 import datetime
 
-
+MAX_HOLD_STOCKS = 2
+START_DATE = datetime.datetime(2026,12,10)
 HUICHE = 16 < datetime.datetime.now().hour or datetime.datetime.now().hour < 6
-START_DATE = datetime.datetime.now() - datetime.timedelta(days=20 if HUICHE else 5)
 
 def init(ContextInfo):
-	ContextInfo.trade_code_set={}
+	ContextInfo.trade_code_set={'3000073.SZ','300909.SZ'}
 	ContextInfo.set_universe(list(ContextInfo.trade_code_set))
-	ContextInfo.accID = '00000000'
+	ContextInfo.accID = '55200000'
 	ContextInfo.Account = AcountQMT(ContextInfo)
 	ContextInfo.xg_selection = []
-	ContextInfo.is_stopcode = {}
-	#t = init_selection(ContextInfo)
-	
-def is_stopcode(ContextInfo, stockcode:str):
-	if stockcode not in ContextInfo.is_stopcode: 
-		ContextInfo.is_stopcode[stockcode] = ContextInfo.is_suspended_stock(stockcode)
-	return ContextInfo.is_stopcode[stockcode]
-
-def make_30m(data:pd.DataFrame, t="30min"):
-	"30min W"
-	data.index = pd.to_datetime(data.index, format="%Y%m%d %H:%M:%S")
-	data = data.sort_index()
-	resampler = data.resample(t,closed="right",label="right")
-	return pd.concat(
-			[resampler["high"].max().rename("high"),
-			 resampler["low"].min().rename("low"),
-			 resampler["close"].last().rename("close")],axis=1).dropna(subset=["close"])
+	ContextInfo.st_selection = ['301487.SZ', '301393.SZ']
 
 def handlebar(ContextInfo):
 	if not ContextInfo.is_new_bar(): return
@@ -38,70 +28,98 @@ def handlebar(ContextInfo):
 	barmin = datehm.strftime("%Y%m%d%H%M")
 	aholds = ContextInfo.Account.get_holds()
 	ContextInfo.trade_code_set.update(aholds)
-	if datehm.time() > datetime.time(14,40) and not ContextInfo.xg_selection: 
-		ContextInfo.xg_selection = []#init_selection(ContextInfo)
+	if datehm.time() < datetime.time(14,30) and ContextInfo.xg_selection:
+		ContextInfo.xg_selection.clear()
+	if datehm.time() > datetime.time(14,30) and not ContextInfo.xg_selection: 
+		ContextInfo.xg_selection = init_selection(ContextInfo)
 		ContextInfo.trade_code_set.update(ContextInfo.xg_selection)
-	stockcode_list = list(ContextInfo.trade_code_set)
-	m05_kdata = ContextInfo.get_market_data(['high','low','close'], stock_code=stockcode_list, period="5m" , count=400)
-	d01_kdict = ContextInfo.get_market_data(['high','low','close'], stock_code=stockcode_list, period="1d" , count=100)
-	for stockcode in stockcode_list:
-		if is_stopcode(ContextInfo, stockcode): continue
-		m05_stockdata = m05_kdata[stockcode]
-		d01_stockdata = d01_kdict[stockcode]
-		w01_stockdata = make_30m(d01_stockdata, "W")
-		ZDFD = d01_stockdata["close"].pct_change().iloc[-1] * 100
-		HCFD = (max(d01_stockdata["close"].iloc[-2], d01_stockdata["high"].iloc[-1]) - d01_stockdata["close"].iloc[-1])/d01_stockdata["close"].iloc[-1] *100
-		LIAM = CLIA0(m05_stockdata)
-		LIAD = CLIA0(d01_stockdata)
-		LIAW = CLIA0(w01_stockdata)
-		m_sel_condition = LIAM.tail(1)["S2"].values[0] and datehm.time() >= datetime.time(9,40)
-		m_buy_condition = LIAM.tail(1)["B2"].values[0] and datehm.time() >= datetime.time(9,30) and ZDFD <= 5
-		d_buy_condition = LIAD.tail(1)["B2"].values[0]
+	stocklist = list(ContextInfo.trade_code_set)
+	dkdict = get_stockdata(ContextInfo, stock_code=stocklist, period="30m" , count=300)
+	for stockcode,stockdata in dkdict.items():
+		MZDF = (stockdata["close"].iloc[-1]-stockdata["close"].iloc[-2])/stockdata["close"].iloc[-2] * 100
+		stockdata = make_30m(stockdata, "1D")
+		CLOS = float(stockdata["close"].iloc[-1])
+		HCFD = (max(stockdata["close"].iloc[-2], stockdata["high"].iloc[-1]) - CLOS)/CLOS * 100
+		DZDF = stockdata["close"].pct_change().iloc[-1] * 100
+		LIAD = CompleteneLIA0(stockdata)
+		d_buy_condition = LIAD.tail(1)["B2"].values[0] and datehm.time() >= datetime.time(14,30) and DZDF <= 5
 		d_sel_condition = LIAD.tail(1)["S2"].values[0]
-		w_buy_condition = LIAW.tail(1)["B2"].values[0]
-		print(f"--[{barmin}] [{stockcode}] m_buy_condition={m_buy_condition} m_sel_condition={m_sel_condition} {HCFD:.2f}%")
-		if HCFD > 1.5: 
-			ContextInfo.Account.sell(stockcode, half=False if HCFD > 1.5 else True)
-		if d_sel_condition: 
-			ContextInfo.Account.sell(stockcode, half=False if HCFD > 1.5 else True)
-		elif m_buy_condition and d_buy_condition and w_buy_condition:
-			if ZDFD <= 3 and aholds.get(stockcode, {"投仓资金":0})["投仓资金"] <= ContextInfo.max_hold_money:
-				BUY_MONEY = LIAM["close"].iloc[-1] * 100
+		if d_sel_condition:
+			ContextInfo.Account.sell(stockcode, half=True if HCFD < 2 else False)
+		elif d_buy_condition:
+			if stockcode in ContextInfo.st_selection: continue
+			if aholds.get(stockcode, {"投仓资金":0})["投仓资金"] <= ContextInfo.max_hold_money:
+				BUY_MONEY = CLOS * 100
 				enable_money = ContextInfo.Account.get_enable_money()
 				if enable_money < BUY_MONEY: 
 					print(f"[{stockcode}]可用资金不足 {enable_money} < {BUY_MONEY} 无法买入")
 				else:
 					if BUY_MONEY < 12000 and enable_money > 12000: BUY_MONEY = 12000
 					ContextInfo.Account.buy(stockcode, BUY_MONEY)
+	aholds = ContextInfo.Account.get_holds()
+	for stockcode in get_weak_holds(aholds):
+		print(f"[{barmin}] 持仓精简清仓 {stockcode} 收益 {hold_profit_rate(aholds[stockcode]):.2%}")
+		ContextInfo.Account.sell(stockcode)
+	m_conut = ContextInfo.Account.get_enable_money()
 	for code, data in ContextInfo.Account.get_holds().items():
-		print(f"--[{barmin}] HC={HUICHE} {code} {data}")
+		m_conut += data["浮动资金"]
+		print(f"--[{barmin}] {code} {data}")
+	print(f"money {m_conut:.2f}")
+
+def hold_profit_rate(info:dict) -> float:
+	"持仓收益率，成本为0时按0收益处理"
+	cost = info.get("投仓资金", 0)
+	if cost <= 0: return 0.0
+	return (info.get("浮动资金", 0) - cost) / cost
+
+def get_weak_holds(aholds:dict, max_hold:int=MAX_HOLD_STOCKS) -> set:
+	"持仓标的数超过 max_hold 时，按收益率保留前 max_hold 只，返回需清仓的代码"
+	if len(aholds) <= max_hold: return set()
+	ranked = sorted(aholds, key=lambda code: (
+		hold_profit_rate(aholds[code]), aholds[code].get("盈亏", 0), code), reverse=True)
+	return set(ranked[max_hold:])
+
+def plot(ContextInfo, CLOS, buy=False):
+	if buy:
+		ContextInfo.paint('B',CLOS,-1,2,'red')
+		ContextInfo.draw_text(True,CLOS,'B')
+	else:
+		ContextInfo.paint('S',CLOS,-1,2,'green')
+		ContextInfo.draw_text(True,CLOS,'S')
+
+def get_stockdata(ContextInfo, stock_code:list, period="3m", count=600):
+	mkdict = ContextInfo.get_market_data(['high','low','close'], stock_code=stock_code, period=period, count=count)
+	if len(stock_code) == 1:
+		return {stock_code[0]:mkdict}
+	else:
+		return {stockcode:mkdict[stockcode] for stockcode in mkdict.items}
 
 def init_selection(ContextInfo, stock_list:list=[]):
 	print("init_selection ... ")
+	if not stock_list: stock_list = list({stock for sector in ["399276.SZ"] for stock in (ContextInfo.get_stock_list_in_sector(sector) or [])})
 	step = 20
 	init_t = time.time()
 	selection = []
-	code_list = []
-	for code, data in ContextInfo.get_full_tick(stock_list or get_stock_list()).items():
-		today_h = data["high"]
-		today_c = data["lastPrice"]
-		ysday_c = data["lastClose"]
-		ZDFD = (today_c - ysday_c)/ysday_c*100
-		HCFD = (today_h - today_c)/today_c*100
-		if 1< ZDFD <4 and HCFD*2 < ZDFD and HCFD<1:
-			code_list.append(code)
-	for i in range(0, len(code_list), step):
-		mkdict = ContextInfo.get_market_data(['high','low','close'], stock_code=code_list[i:i+step], period="1d", count=100)
-		if mkdict.major_axis.size == 0: continue
-		for stockcode in mkdict.items:
-			d01_stockdata = mkdict[stockcode]
-			w01_stockdata = make_30m(d01_stockdata, "W")
-			LIAD = CLIA0(d01_stockdata)
-			LIAW = CLIA0(w01_stockdata)
-			if LIAW["XG"].iloc[-1] and LIAD["XG"].iloc[-1] :
-				selection.append(stockcode)
-	print(f"init_selection TT={time.time()-init_t:.4f}s selection={len(selection)} {selection[:10]}")
-	return selection
+	for i in range(0, len(stock_list), step):
+		print(stock_list[i:i+step])
+		mkdict = get_stockdata(ContextInfo, stock_code=stock_list[i:i+step], period="1d" , count=40)
+		for stockcode,stockdata in mkdict.items():
+			LIA0 = CompleteneLIA0(stockdata)
+			if LIA0["XG"].iloc[-1] and 0.3<LIA0["PM"].iloc[-1]<0.5:
+				selection.append((stockcode,LIA0["PM"].iloc[-1]))
+	selection = sorted(selection, key=lambda x:x[1], reverse=True) 
+	for x in selection: print(f"selection:{x} TT={time.time()-init_t:.2f}s")
+	return [x[0] for x in selection][:1]
+
+def make_30m(data:pd.DataFrame, t="30min"):
+	"30min W 1D"
+	data.index = pd.to_datetime(data.index, format="%Y%m%d %H:%M:%S")
+	data = data.sort_index()
+	resampler = data.resample(t,closed="right",label="right")
+	return pd.concat(
+			[resampler["high"].max().rename("high"),
+			 resampler["low"].min().rename("low"),
+			 resampler["close"].last().rename("close")],axis=1).dropna(subset=["close"])
 
 def get_stock_list(sector="创业板"):
 	"获取成分股列表"
@@ -114,11 +132,11 @@ class AcountQMT:
 		self.ContextInfo.account_type = 'STOCK'
 		self.ContextInfo.set_account(ContextInfo.accID)
 		self.ContextInfo.capital=init_money
-		self.ContextInfo.max_hold_money = 40000
+		self.ContextInfo.max_hold_money = 20000
 
 	def buy(self, stock_code:str, money:int=10000, price:float=None):
 		if money <= 0: return None
-		print(f"[{stock_code}]计划买入出 {money}")
+		print(f"[{stock_code}]计划买入 {money}")
 		if price is None:
 			return passorder(23, 1102, self.ContextInfo.accID, stock_code, 5, 0,      money, "", 1, "", self.ContextInfo)
 		else:
@@ -135,7 +153,7 @@ class AcountQMT:
 			enable_count = count	# 按规定数量卖出
 		if half and enable_count > 100 and enable_money > 12000:
 			enable_count = enable_count//200*100
-		print(f"[{stock_code}]计划全部卖出")
+		print(f"[{stock_code}]计划卖出{enable_count}G")
 		if price is None:
 			return passorder(24, 1101, self.ContextInfo.accID, stock_code, 46, 0,      enable_count, "", 1, "", self.ContextInfo)
 		else:						# 按规定价格卖出
@@ -161,30 +179,28 @@ class AcountQMT:
 				"锁仓数量":pos.m_nVolume-pos.m_nCanUseVolume, 
 				"成本价格":pos.m_dOpenPrice, 
 				"当前价格":pos.m_dSettlementPrice,
-				"投仓资金":pos.m_nVolume*pos.m_dOpenPrice
+				"投仓资金":pos.m_nVolume*pos.m_dOpenPrice,
+				"浮动资金":pos.m_nVolume*pos.m_dSettlementPrice
 				}
 		return holds 
 
-def CLIA0(df: pd.DataFrame, M2=2, M5=5) -> pd.DataFrame:
+def CompleteneLIA0(df: pd.DataFrame, M2=2, M5=5) -> pd.DataFrame:
 	"""一次状态机"""
 	if "close" in df.columns:C,H,L = df["close"],df["high"],df["low"]
 	else:					   C,H,L = df["Close"],df["High"],df["Low"]
-	MAB, MAS, _ = talib.MACD(C.values,fastperiod=5,slowperiod=10,signalperiod=5)
-	MAB = pd.Series(MAB, index=C.index)
-	MAS = pd.Series(MAS, index=C.index)
+	MA2 = C.rolling(M2).mean()
+	BBI = (C.rolling(1).mean() + C.rolling(3).mean() + C.rolling(6).mean() + C.rolling(12).mean()) / 4
 	W1 = (2 * C + H + L) / 4
 	W2 = W1.ewm(span=4, adjust=False).mean()
 	W3 = W2.ewm(span=4, adjust=False).mean()
 	W4 = W3.ewm(span=4, adjust=False).mean()
 	S0 = W4.pct_change() * 100
 	DS = S0.diff()
-	MA2 = C.rolling(M2).mean()
-	MA5 = C.rolling(M5).mean()
-	BBI = (C.rolling(2).mean() + C.rolling(4).mean() + C.rolling(8).mean() + C.rolling(16).mean()) / 4
-	B2 = (C > BBI) & (MA2 > MA2.shift(1))
-	S2 = ((BBI > C) & (MAS >= MAB)) | ((H-C)/H >= 0.015)
+	B2 = (C>MA2) & (DS>0) 
+	S2 = (MA2>C) | (C<=BBI)
 	out = df.copy()
-	out["B2"] = (C>BBI)
-	out["S2"] = (C<BBI)
-	out["XG"] = (C>BBI)
+	out["B2"] = B2.astype(int) 
+	out["S2"] = S2.astype(int)
+	out["XG"] = B2 & (C>BBI)
+	out["PM"] = C-MA2
 	return out

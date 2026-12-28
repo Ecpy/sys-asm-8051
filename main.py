@@ -1,6 +1,9 @@
+# encoding: utf-8
 """
-main.py - 精简版 8051 汇编器
-用法: python main.py input.asm [-o output.hex]
+#Designer: "guangsong.M.liya"
+#Email: yllmf165@qq.com
+#Copyright (c) 2027 guangsong.M.liya All rights reserved.
+#MIT
 """
 import sys
 

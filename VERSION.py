@@ -9,6 +9,8 @@ TITEL = f"{NAME}-V{VERSION}"
 # Datetime = "2026.12 - "
 # Pythonsw = "3.8.10"
 # 记得添加版本change list
+# Copyright (c) 2027 guangsong.M.liya All rights reserved.
+# MIT
 
 NOTES = """=== 更新日记 ===
 ### 2026-12-25 V1.0 Release Notes ###

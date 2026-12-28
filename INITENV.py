@@ -5,6 +5,8 @@ from pathlib import Path
 # Designer = M.liya.guangsong 2026.0805
 # pip freeze > requirements.txt
 # pip install -r requirements.txt
+# Copyright (c) 2027 guangsong.M.liya All rights reserved.
+# MIT
 
 def exec_cmd(cmd):
     print(cmd)
